@@ -14,6 +14,10 @@ import ConnectionDot from '../components/ConnectionDot'
 import TTLKPanel from '../components/TTLKPanel'
 import { ReportCard, RumourCard } from '../components/ReportFeed'
 import SilencePanel from '../components/SilencePanel'
+import StoryBar from '../components/StoryBar'
+import Block3D from '../components/Block3D'
+import CopilotPanel from '../components/CopilotPanel'
+import { Link } from 'react-router-dom'
 import UnlockLog from '../components/UnlockLog'
 import {
   api,
@@ -51,6 +55,9 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null)
   const [relay, setRelay] = useState<Record<number, string[]>>({}) // task id -> hops
   const [silence, setSilence] = useState<SilenceCase[]>([])
+  const [done, setDone] = useState<string[]>([])
+  const [ttlk, setTtlk] = useState<{ evening: number; night: number } | null>(null)
+  const [view3d, setView3d] = useState(false)
 
   const loadCrisis125 = useCallback(() => {
     api.currentIncident(125).then(setCrisis125).catch(() => {})
@@ -86,6 +93,8 @@ export default function Dashboard() {
       loadCrisis125()
       loadFamily()
       api.silenceCases().then(setSilence).catch(() => {})
+      api.state().then((st) => setDone(st.done)).catch(() => {})
+      api.simOverview(123).then((o) => setTtlk({ evening: o.evening.median, night: o.night.median })).catch(() => {})
       api.brief().then(setBrief).catch(() => {})
       api.afterAction().then(setAfterAction).catch(() => {})
     } catch {
@@ -109,7 +118,11 @@ export default function Dashboard() {
       case 'scene':
         setScene(String(msg.name))
         break
+      case 'control_progress':
+        setDone(msg.done as string[])
+        break
       case 'reset':
+        setDone([])
         setTanReached(false)
         setBrief(null)
         setAfterAction(null)
@@ -224,18 +237,47 @@ export default function Dashboard() {
 
   const vulnerableCount = crisis.ranked.length
   const reachedCount = [...latestTask.values()].filter((t) => t.status === 'reached').length
+  const onTheWay = [...latestTask.values()].filter((t) => t.status === 'on_the_way' || t.status === 'sent').length
+  const blocked = reports.filter((r) => r.trust_level === 'low' || r.status === 'rejected').length
 
   return (
     <div className="min-h-full p-6">
-      <header className="mb-5 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Kampung Grid <span className="font-normal text-muted">· Authority dashboard</span>
-          </h1>
-          <p className="text-sm text-muted">Block-level readiness and live status. No individual tracking.</p>
+      <header className="card relative mb-5 overflow-hidden p-0">
+        <div className="estate absolute inset-0 opacity-90" style={{ backgroundPosition: 'center 42%' }} aria-hidden="true" />
+        <div className="absolute inset-0 bg-gradient-to-r from-panel via-panel/85 to-panel/10" aria-hidden="true" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4 px-6 py-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand text-white">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <rect x="5" y="3" width="14" height="18" rx="1.5" />
+                <path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="text-3xl font-bold">Kampung Grid</h1>
+              <p className="text-sm text-muted">Command centre · Block 123 · no individual tracking</p>
+            </div>
+          </div>
+          <nav className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            <Link to="/room" className="rounded-full bg-panel/90 px-3 py-1.5 ring-1 ring-line hover:ring-brand">Live room</Link>
+            <Link to="/attack" className="rounded-full bg-panel/90 px-3 py-1.5 ring-1 ring-line hover:ring-brand">Attack mode</Link>
+            <Link to="/town" className="rounded-full bg-panel/90 px-3 py-1.5 ring-1 ring-line hover:ring-brand">Town map</Link>
+            <Link to="/versus" className="rounded-full bg-panel/90 px-3 py-1.5 ring-1 ring-line hover:ring-brand">Without vs with</Link>
+            <ConnectionDot connected={connected} />
+          </nav>
         </div>
-        <ConnectionDot connected={connected} />
       </header>
+
+      <StoryBar done={done} />
+
+      {crisis.incident && (
+        <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Kpi label="Neighbours safe" value={`${reachedCount}`} sub={`of ${vulnerableCount}`} tone="safe" bar={vulnerableCount ? reachedCount / vulnerableCount : 0} />
+          <Kpi label="Helpers on the way" value={`${onTheWay}`} sub="tasks still open" tone="warn" />
+          <Kpi label="Fake reports blocked" value={`${blocked}`} sub="waiting for a human" tone="danger" />
+          <Kpi label="Time to last knock" value={ttlk ? `${ttlk.evening}` : '–'} sub={ttlk ? `min now · ${ttlk.night} min at 3am` : 'modelled'} tone="sky" />
+        </div>
+      )}
 
       <SceneBanner scene={scene} crisis={crisis} reached={reachedCount} vulnerable={vulnerableCount} />
 
@@ -252,8 +294,17 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[auto_1fr]">
         <div className="flex flex-col gap-6">
-        <section className="rounded-2xl bg-panel p-5 shadow-sm">
-          {block ? (
+        <section className="card p-5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">Block 123 · live</h2>
+            <div className="flex rounded-full bg-canvas p-1 text-sm font-semibold ring-1 ring-line" role="group" aria-label="Block view">
+              <button onClick={() => setView3d(false)} className={`rounded-full px-3 py-1 ${!view3d ? 'bg-brand text-white' : 'text-muted'}`}>2D</button>
+              <button onClick={() => setView3d(true)} className={`rounded-full px-3 py-1 ${view3d ? 'bg-brand text-white' : 'text-muted'}`}>3D</button>
+            </div>
+          </div>
+          {block && view3d ? (
+            <Block3D block={block} links={links} />
+          ) : block ? (
             <BlockView
               block={block}
               alert={alert}
@@ -295,13 +346,14 @@ export default function Dashboard() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
+          {crisis.incident && <CopilotPanel />}
           {silence.length > 0 && <SilencePanel cases={silence} />}
           {afterAction && <AfterActionReport report={afterAction} />}
           {afterAction && <TTLKPanel highlight />}
           {brief && !afterAction && <HandoverBrief brief={brief} onClose={() => setBrief(null)} />}
           {crisis.incident && !afterAction ? <RankedList crisis={crisis} latestTask={latestTask} /> : !afterAction && <TTLKPanel />}
 
-          <section className="rounded-2xl bg-panel p-5 shadow-sm">
+          <section className="card p-5">
             <h2 className="mb-1 text-lg font-semibold">Live reports</h2>
             <p className="mb-3 text-sm text-muted">Every report gets a trust check. Low trust waits for a human.</p>
             {openRumours.length > 0 && (
@@ -398,7 +450,7 @@ const STATUS_LABEL: Record<string, { text: string; className: string }> = {
 
 function RankedList({ crisis, latestTask }: { crisis: IncidentState; latestTask: Map<string, Task> }) {
   return (
-    <section className="rounded-2xl bg-panel p-5 shadow-sm">
+    <section className="card p-5">
       <h2 className="text-lg font-semibold">Who needs a knock first</h2>
       <p className="mb-3 text-sm text-muted">Ranked by risk. Each line shows why. Helpers are matched by distance and skills.</p>
       <ol className="flex flex-col gap-2">
@@ -446,5 +498,23 @@ function RankedList({ crisis, latestTask }: { crisis: IncidentState; latestTask:
         })}
       </ol>
     </section>
+  )
+}
+
+function Kpi({ label, value, sub, tone, bar }: { label: string; value: string; sub: string; tone: 'safe' | 'warn' | 'danger' | 'sky'; bar?: number }) {
+  const colour = { safe: 'text-safe', warn: 'text-warn', danger: 'text-danger', sky: 'text-sky' }[tone]
+  const fill = { safe: 'bg-safe', warn: 'bg-warn', danger: 'bg-danger', sky: 'bg-sky' }[tone]
+  return (
+    <div className="card p-4">
+      <p className="text-sm text-muted">{label}</p>
+      <p className={`font-display text-5xl leading-tight font-bold ${colour}`}>
+        {value} <span className="text-lg font-semibold text-muted">{sub}</span>
+      </p>
+      {bar !== undefined && (
+        <div className="mt-2 h-2 rounded-full bg-canvas">
+          <div className={`h-2 rounded-full ${fill}`} style={{ width: `${Math.round(bar * 100)}%` }} />
+        </div>
+      )}
+    </div>
   )
 }

@@ -2,7 +2,8 @@
 // /phone       -> pick who you are (demo only)
 // /phone/:id   -> that person's home screen, which changes by role
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Blocky from '../components/Blocky'
 import { Link, useParams } from 'react-router-dom'
 import ConnectionDot from '../components/ConnectionDot'
 import { api, MODE_LABEL, useLive, type FamilyStatus, type Me, type Mode, type ProfileView, type Report, type SilenceCase, type Task } from '../lib/api'
@@ -153,6 +154,8 @@ export default function Phone() {
       )}
 
       {knock && <KnockCard c={knock} onDone={() => setKnock(null)} />}
+
+      {!me.helper && <ResidentHelpCard me={me} />}
 
       {verified && (
         <div className="mb-4 rounded-xl border-2 border-safe bg-safe-soft p-3">
@@ -322,16 +325,22 @@ function TaskCard({ task, helperId, language }: { task: Task; helperId: string; 
   }
 
   return (
-    <section className="mb-4 rounded-2xl border-2 border-danger bg-panel p-5 shadow-md">
-      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-danger">A neighbour needs you</p>
+    <section className="kg-ring mb-4 rounded-3xl border border-danger/40 bg-gradient-to-b from-coral-soft to-panel p-5">
+      <p className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-danger uppercase">
+        <span className="kg-pulse h-2 w-2 rounded-full bg-danger" />A neighbour needs you
+      </p>
       {ins ? (
         <>
-          <h2 className="mb-3 text-xl font-bold leading-snug">{ins.headline}</h2>
-          <ol className="mb-3 flex list-decimal flex-col gap-1.5 pl-5 text-base">
+          <h2 className="mb-3 text-2xl leading-tight font-bold">{ins.headline}</h2>
+          <ol className="mb-3 flex flex-col gap-2 text-base">
             {ins.steps.map((s, i) => (
-              <li key={i}>{s}</li>
+              <li key={i} className="flex gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-danger text-xs font-bold text-white">{i + 1}</span>
+                <span>{s}</span>
+              </li>
             ))}
           </ol>
+          <ReadAloud text={[ins.headline, ...ins.steps].join('. ')} language={ins.language} />
           {ins.bring.length > 0 && (
             <p className="mb-3 text-sm text-muted">
               {(BUTTONS[ins.language] ?? BUTTONS.en).bring}: {ins.bring.join(', ')}
@@ -568,6 +577,108 @@ function ReportScreen({ me, onDone }: { me: Me; onDone: () => void }) {
 
 function PhoneFrame({ children, battery = false }: { children: React.ReactNode; battery?: boolean }) {
   return <div className={`mx-auto flex min-h-full max-w-md flex-col p-5 ${battery ? 'battery-saver' : ''}`}>{children}</div>
+}
+
+const VOICE_LANG: Record<string, string> = { en: 'en-SG', ms: 'ms-MY', zh: 'zh-CN', ta: 'ta-IN' }
+
+/** Blocky reads the task aloud with the phone's own voice (free, works offline). */
+function ReadAloud({ text, language }: { text: string; language: string }) {
+  const [speaking, setSpeaking] = useState(false)
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null
+  const toggle = () => {
+    if (speaking) {
+      window.speechSynthesis.cancel()
+      setSpeaking(false)
+      return
+    }
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = VOICE_LANG[language] ?? 'en-SG'
+    u.rate = 0.95
+    u.onend = () => setSpeaking(false)
+    window.speechSynthesis.speak(u)
+    setSpeaking(true)
+  }
+  return (
+    <div className="mb-3 flex items-center gap-3 rounded-2xl bg-panel p-2.5 ring-1 ring-line">
+      <Blocky size={34} />
+      <p className="flex-1 text-sm text-muted">{speaking ? 'Reading it out…' : 'I can read this task out loud for you.'}</p>
+      <button onClick={toggle} aria-label={speaking ? 'Stop reading' : 'Read the task aloud'} className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand text-white">
+        {speaking ? (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+        ) : (
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>
+        )}
+      </button>
+    </div>
+  )
+}
+
+const HELP_TEXT: Record<string, (helper: string) => [string, string]> = {
+  sent: (h) => ['Help is being arranged', `${h} has been asked to come to you`],
+  on_the_way: (h) => ['Help is coming', `${h} is on the way`],
+  reached: (h) => ['Help is here', `${h} has reached you`],
+  reassigned: () => ['Finding someone closer', 'Another neighbour is being asked'],
+  escalated: () => ['SCDF has been told', 'No neighbour could come, so responders are coming'],
+  responder_en_route: () => ['SCDF is on the way', 'Responders are coming to your door'],
+}
+
+/** A judge playing a vulnerable resident sees help coming to them. */
+function ResidentHelpCard({ me }: { me: Me }) {
+  const [task, setTask] = useState<Task | null>(null)
+  const [said, setSaid] = useState<string | null>(null)
+  const load = useCallback(() => {
+    api.residentTasks(me.id).then((ts) => setTask(ts[0] ?? null)).catch(() => {})
+  }, [me.id])
+  useEffect(() => {
+    load()
+  }, [load])
+  useLive((msg) => {
+    if (msg.type === 'reset') {
+      setTask(null)
+      setSaid(null)
+    }
+    const t = msg.task as Task | undefined
+    if (t && t.resident_id === me.id) setTask(t)
+  })
+  if (!task) return null
+  const helper = task.helper_name ?? task.responder ?? 'A neighbour'
+  const [title, line] = (HELP_TEXT[task.status] ?? HELP_TEXT.sent)(helper)
+  const done = task.status === 'reached'
+  return (
+    <section className={`mb-4 rounded-3xl p-5 text-center ring-1 ${done ? 'bg-safe-soft ring-safe/40' : 'bg-gradient-to-b from-brand-soft to-panel ring-brand/40'}`}>
+      <p className="text-xs font-bold tracking-wide text-brand-deep uppercase">You are {me.name}, {me.unit}</p>
+      <p className="font-display mt-1 text-3xl font-bold">{title}</p>
+      <p className="mt-1 text-muted">{line}</p>
+      {!done && (
+        <div className="mt-4 flex flex-col gap-2">
+          {said ? (
+            <p className="font-semibold text-brand-deep">{said}</p>
+          ) : (
+            <>
+              <button
+                onClick={async () => {
+                  await api.residentOkay(me.id)
+                  setSaid("Thanks. We've told them you're okay and waiting.")
+                }}
+                className="rounded-2xl bg-brand py-4 text-lg font-bold text-white"
+              >
+                I'm okay, I'll wait
+              </button>
+              <button
+                onClick={async () => {
+                  await api.sendReport(`I need help now at ${me.unit}`, me.id)
+                  setSaid('Help has been told it is urgent. If you are in danger, call 995.')
+                }}
+                className="rounded-2xl bg-panel py-3 font-bold text-danger ring-1 ring-danger/50"
+              >
+                I need help now
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
 }
 
 /** Which way messages are reaching this phone right now. */

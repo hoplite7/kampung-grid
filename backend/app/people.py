@@ -17,7 +17,10 @@ from .models import Helper, Resident
 # never answers (so Mr Rajan is NOT REACHED). Neither is offered.
 JOIN_ROLES = [r.strip() for r in os.getenv("KG_JOIN_ROLES", "kavitha,benjamin,meiling,ryan").split(",") if r.strip()]
 
-# helper_id -> "web" or "telegram"
+# Vulnerable residents a judge can play (Mdm Tan stays with the story). They see help coming.
+RESIDENT_ROLES = [r.strip() for r in os.getenv("KG_RESIDENT_ROLES", "rajan,wong,ismail,krishnan,lim").split(",") if r.strip()]
+
+# role id -> "web" or "telegram" (helpers and residents)
 CLAIMS: dict[str, str] = {}
 
 
@@ -37,6 +40,7 @@ def roles() -> list[dict]:
             out.append(
                 {
                     "helper_id": rid,
+                    "kind": "helper",
                     "name": r.name,
                     "unit": r.unit,
                     "skills": h.skills,
@@ -44,11 +48,26 @@ def roles() -> list[dict]:
                     "taken": rid in CLAIMS,
                 }
             )
+        for rid in RESIDENT_ROLES:
+            r = s.get(Resident, rid)
+            if r is None:
+                continue
+            out.append(
+                {
+                    "helper_id": rid,
+                    "kind": "resident",
+                    "name": r.name,
+                    "unit": r.unit,
+                    "skills": [],
+                    "languages": [r.language] if getattr(r, "language", None) else [],
+                    "taken": rid in CLAIMS,
+                }
+            )
     return out
 
 
 def claim(helper_id: str, via: str) -> dict:
-    if helper_id not in JOIN_ROLES:
+    if helper_id not in JOIN_ROLES and helper_id not in RESIDENT_ROLES:
         raise ValueError("That role can't be taken")
     if CLAIMS.get(helper_id) not in (None, via):
         raise ValueError("Someone already took that role")

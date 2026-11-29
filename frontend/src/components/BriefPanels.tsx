@@ -50,7 +50,7 @@ export function HandoverBrief({ brief, onClose }: { brief: Brief; onClose: () =>
 export function AfterActionReport({ report }: { report: AfterAction }) {
   const allReached = report.reached === report.vulnerable
   return (
-    <section className="rounded-2xl bg-panel p-5 shadow-sm ring-2 ring-brand">
+    <section className="card p-5 ring-2 ring-brand">
       <p className="text-xs font-bold uppercase tracking-wide text-brand">After-action report · Block 123</p>
       <h2 className="mb-3 text-xl font-bold">
         {allReached ? `All ${report.vulnerable} vulnerable residents reached` : `${report.reached} of ${report.vulnerable} vulnerable residents reached`}

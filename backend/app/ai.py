@@ -711,3 +711,99 @@ def write_handover_brief(facts: dict) -> dict:
     if extras:
         lines.append("ALSO: " + "; ".join(extras))
     return {"text": "\n".join(lines), "source": "fallback"}
+
+
+# ---------------------------------------------------------------------------
+# Commander Copilot: an official asks about the live situation
+# ---------------------------------------------------------------------------
+
+COPILOT_TOOL = {
+    "name": "answer_official",
+    "description": "Answer an official's question about the live emergency, using only the facts given.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "answer": {"type": "string", "description": "Two short sentences at most, plain words, no jargon."},
+            "people": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "unit": {"type": "string"},
+                        "note": {"type": "string", "description": "A few words, e.g. 'wheelchair, 2 helpers no answer'"},
+                        "tone": {"type": "string", "enum": ["danger", "warn", "safe"]},
+                    },
+                    "required": ["name", "unit", "note", "tone"],
+                },
+            },
+            "suggestion": {
+                "type": "object",
+                "description": "One action for the official to approve, or action 'none'.",
+                "properties": {
+                    "text": {"type": "string"},
+                    "why": {"type": "string", "description": "The facts behind it, in a few words"},
+                    "action": {"type": "string", "enum": ["none", "send_scdf_to_resident", "send_responders_to_block"]},
+                    "resident_id": {"type": "string"},
+                    "block_id": {"type": "integer"},
+                },
+                "required": ["text", "why", "action"],
+            },
+        },
+        "required": ["answer", "people", "suggestion"],
+    },
+}
+
+COPILOT_PROMPT = """You are Commander Copilot for a Singapore town council during a blackout.
+Answer the official's question using ONLY the live facts given. Plain, calm words; no jargon,
+no statistics words. Never invent people, numbers or medical details. You only suggest:
+an official approves every action. Prefer sending SCDF to someone helpers cannot safely move
+(e.g. a wheelchair user on a high floor with lifts down) or nobody has answered for."""
+
+
+def copilot(question: str, facts: dict) -> dict:
+    client = _get_client()
+    if client is not None:
+        try:
+            response = client.messages.create(
+                model=FAST_MODEL,
+                max_tokens=MAX_TOKENS,
+                system=COPILOT_PROMPT,
+                tools=[COPILOT_TOOL],
+                tool_choice={"type": "tool", "name": "answer_official"},
+                messages=[{"role": "user", "content": f"Question: {question}\n\nLive facts:\n{json.dumps(facts, ensure_ascii=False, default=str)}"}],
+            )
+            for block in response.content:
+                if block.type == "tool_use":
+                    return {**dict(block.input), "source": "claude"}
+        except Exception as exc:
+            print(f"[ai] copilot failed: {exc}")
+    return _fallback_copilot(facts)
+
+
+def _fallback_copilot(facts: dict) -> dict:
+    waiting = [p for p in facts.get("people", []) if p["status"] not in {"reached"}]
+    people = [
+        {"name": p["name"], "unit": p["unit"], "note": p["needs"] + (f" · {p['status_text']}" if p.get("status_text") else ""), "tone": "danger" if p["status"] in {"escalated", "sent"} else "warn"}
+        for p in waiting[:4]
+    ]
+    # Someone no neighbour can reach first, then someone several helpers didn't answer for,
+    # then a wheelchair user still waiting. Never someone a helper is already on the way to.
+    urgent = (
+        next((p for p in waiting if p["status"] == "escalated"), None)
+        or next((p for p in waiting if p["status"] == "sent" and "helpers asked" in (p.get("status_text") or "")), None)
+        or next((p for p in waiting if p["status"] == "sent" and "wheelchair" in p["needs"]), None)
+    )
+    if not waiting:
+        return {"answer": "Everyone on the list has been reached.", "people": [], "suggestion": {"text": "No action needed right now.", "why": "all reached", "action": "none"}, "source": "fallback"}
+    return {
+        "answer": f"{len(waiting)} {'person has' if len(waiting) == 1 else 'people have'} not been reached yet.",
+        "people": people,
+        "suggestion": (
+            {"text": f"Send SCDF to {urgent['name']} ({urgent['unit']}).", "why": urgent["needs"], "action": "send_scdf_to_resident", "resident_id": urgent["resident_id"]}
+            if urgent
+            else {"text": "Wait: helpers are on the way to everyone.", "why": "no one is without a helper", "action": "none"}
+        ),
+        "source": "fallback",
+    }

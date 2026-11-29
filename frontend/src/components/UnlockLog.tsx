@@ -15,7 +15,7 @@ const FIELD_LABEL: Record<string, string> = {
 
 export default function UnlockLog({ entries, names }: { entries: UnlockEntry[]; names: Record<string, string> }) {
   return (
-    <section className="rounded-2xl bg-panel p-5 shadow-sm">
+    <section className="card p-5">
       <div className="mb-1 flex items-center gap-2">
         <span aria-hidden>🔒</span>
         <h2 className="text-lg font-semibold">Sealed Profiles · unlock log</h2>

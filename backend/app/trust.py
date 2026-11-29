@@ -14,6 +14,8 @@ Low trust is never thrown away: it waits for a human on the dashboard.
 
 from datetime import timedelta
 
+import re
+
 from sqlmodel import select
 
 from . import ai
@@ -30,6 +32,11 @@ def _aware(dt):
     from datetime import timezone
 
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+FLOOD_WINDOW = timedelta(minutes=2)
+FLOOD_COUNT = 4
+OFFICIAL = re.compile(r"\b(town council|scdf|police|government|ministry|official|authorities)\b", re.I)
 
 
 def collect_facts(report: Report) -> dict:
@@ -62,6 +69,14 @@ def collect_facts(report: Report) -> dict:
         and abs(_aware(r.created_at) - created) <= BURST_WINDOW
     )
     resident_here = any(r.unit == unit_label for r in residents) if unit_label else None
+    # A flood: many different unknown numbers in a couple of minutes (a coordinated attack).
+    unknown_recent = sum(
+        1
+        for r in reports
+        if r.sender_id not in ids
+        and r.sender_phone not in phones
+        and abs(_aware(r.created_at) - created) <= FLOOD_WINDOW
+    )
 
     return {
         "known_sender": sender is not None,
@@ -70,6 +85,8 @@ def collect_facts(report: Report) -> dict:
         "unit_occupied": (unit.occupied if unit else None),
         "resident_listed": resident_here,
         "sender_recent_reports": same_sender_recent + 1,
+        "unknown_flood": unknown_recent,
+        "claims_official": bool(OFFICIAL.search(report.text or "")) and sender is None,
     }
 
 
@@ -101,6 +118,15 @@ def starting_level(facts: dict) -> tuple[str, list[str]]:
     if facts["sender_recent_reports"] >= BURST_COUNT:
         points -= 2
         reasons.append(f"{facts['sender_recent_reports']} reports from one sender in 5 min")
+
+    if not facts["known_sender"] and facts.get("unknown_flood", 0) >= FLOOD_COUNT:
+        points -= 2
+        reasons.append(f"one of {facts['unknown_flood'] + 1} unknown numbers in 2 min (a flood)")
+
+    if facts.get("claims_official"):
+        # Real official messages come from a verified sender, never a stranger's text or voice note.
+        points -= 2
+        reasons.append("claims to be official, but isn't a verified sender")
 
     level = "high" if points >= 2 else "medium" if points >= 0 else "low"
     return level, reasons

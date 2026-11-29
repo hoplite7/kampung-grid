@@ -1,4 +1,11 @@
 @import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/fredoka/500.css";
+@import "@fontsource/fredoka/600.css";
+@import "@fontsource/fredoka/700.css";
 
 /*
   Kampung Grid design tokens (Person 3 owns these).
@@ -8,22 +15,36 @@
 */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Fredoka", "Inter", ui-sans-serif, system-ui, sans-serif;
 
-  --color-ink: #0f172a;
-  --color-muted: #64748b;
-  --color-line: #cbd5e1;
+  --color-ink: #1b2340;
+  --color-muted: #5e6a85;
+  --color-line: #e2e8f3;
   --color-panel: #ffffff;
-  --color-canvas: #f1f5f9;
+  --color-canvas: #f4f8ff;
 
-  --color-brand: #0f766e;        /* calm teal */
+  --color-brand: #0d9488;        /* friendly teal: "go" */
   --color-brand-soft: #ccfbf1;
+  --color-brand-deep: #115e59;
 
-  --color-safe: #16a34a;
-  --color-safe-soft: #dcfce7;
+  --color-safe: #059669;
+  --color-safe-soft: #d1fae5;
   --color-warn: #d97706;
   --color-warn-soft: #fef3c7;
   --color-danger: #dc2626;
   --color-danger-soft: #fee2e2;
+
+  /* Cheerful accents for decoration and illustrations (never for status) */
+  --color-sun: #ffc93c;
+  --color-sun-soft: #fff4d1;
+  --color-sky: #3ba3ff;
+  --color-sky-soft: #e0f0ff;
+  --color-lilac: #7c5cff;
+  --color-lilac-soft: #ede9fe;
+  --color-coral: #ff6b5b;
+  --color-coral-soft: #ffe4e1;
+
+  --shadow-card: 0 6px 20px rgba(27, 35, 64, 0.06);
 }
 
 html, body, #root {
@@ -37,6 +58,37 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
+
+/* Friendly, rounded headings everywhere */
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Cards lift gently off the sky-blue background */
+.card {
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-card);
+}
+
+/* The daytime HDB estate drawing */
+.estate {
+  background-image: url("/estate-day.svg");
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center bottom;
+}
+
+@keyframes kg-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .45 } }
+.kg-pulse { animation: kg-pulse 1.4s ease-in-out infinite; }
+@keyframes kg-ring { 0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .45) } 100% { box-shadow: 0 0 0 16px rgba(220, 38, 38, 0) } }
+.kg-ring { animation: kg-ring 1.6s ease-out infinite; }
+@keyframes kg-pop { 0% { transform: scale(.7); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+.kg-pop { animation: kg-pop .4s ease-out both; }
+@keyframes kg-bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
+.kg-bob { animation: kg-bob 2.4s ease-in-out infinite; }
 
 /* Battery saver: plain greyscale, no animations, so a phone lasts longer in a blackout. */
 .battery-saver {

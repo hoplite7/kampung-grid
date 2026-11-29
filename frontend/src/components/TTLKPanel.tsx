@@ -50,7 +50,7 @@ export default function TTLKPanel({ blockName = 'Block 123', highlight = false }
 
   if (!o) {
     return (
-      <section className="rounded-2xl bg-panel p-5 shadow-sm">
+      <section className="card p-5">
         <h2 className="text-lg font-semibold">Time to Last Knock</h2>
         <p className="text-sm text-muted">Simulating...</p>
       </section>
@@ -70,7 +70,7 @@ export default function TTLKPanel({ blockName = 'Block 123', highlight = false }
   }
 
   return (
-    <section className={`rounded-2xl bg-panel p-5 shadow-sm ${highlight ? 'ring-2 ring-brand' : ''}`}>
+    <section className={`card p-5 ${highlight ? 'ring-2 ring-brand' : ''}`}>
       <div className="mb-1 flex items-baseline justify-between">
         <h2 className="text-lg font-semibold">Time to Last Knock · {blockName}</h2>
         <button onClick={() => setShowAssumptions((v) => !v)} className="text-xs text-muted underline">

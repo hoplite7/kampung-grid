@@ -4,20 +4,9 @@
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useState } from 'react'
 import ConnectionDot from '../components/ConnectionDot'
+import { BEATS } from '../lib/story'
 import { api, MODE_LABEL, useLive, type JoinInfo, type Mode } from '../lib/api'
 
-const BEATS: { id: string; label: string }[] = [
-  { id: 'start-evening', label: 'Start evening' },
-  { id: 'cyberattack', label: 'Cyberattack' },
-  { id: 'voice-note', label: 'Voice note arrives' },
-  { id: 'assign-helper', label: 'Assign helper' },
-  { id: 'network-down', label: 'Network down' },
-  { id: 'fake-report', label: 'Fake report + rumour' },
-  { id: 'block-125', label: 'Block 125 in trouble' },
-  { id: 'scdf-arrives', label: 'SCDF arrives' },
-  { id: 'mdm-tan-reached', label: 'Mdm Tan reached' },
-  { id: 'after-action', label: 'After-action report' },
-]
 
 export default function Control() {
   const [done, setDone] = useState<string[]>([])
@@ -170,6 +159,19 @@ export default function Control() {
           Send a test job
         </button>
         <p className="mt-1 text-xs text-muted">No beats needed. Friends who scanned the QR code or opened the bot get a job right away.</p>
+      </section>
+
+      <section className="rounded-xl bg-panel p-4 ring-1 ring-line">
+        <p className="mb-2 text-sm font-semibold">Big-screen extras</p>
+        <div className="grid grid-cols-2 gap-2 text-sm font-semibold">
+          <a href="/room" target="_blank" className="rounded-lg bg-canvas px-3 py-2 text-center ring-1 ring-line">Live room</a>
+          <a href="/attack" target="_blank" className="rounded-lg bg-canvas px-3 py-2 text-center ring-1 ring-line">Attack screen</a>
+          <a href="/town" target="_blank" className="rounded-lg bg-canvas px-3 py-2 text-center ring-1 ring-line">Town map</a>
+          <a href="/versus" target="_blank" className="rounded-lg bg-canvas px-3 py-2 text-center ring-1 ring-line">Without vs with</a>
+        </div>
+        <button disabled={busy} onClick={() => run('attack')} className="mt-2 w-full rounded-lg bg-danger px-3 py-2 text-sm font-semibold text-white">
+          Launch attack (fake reports flood)
+        </button>
       </section>
 
       <section className="rounded-xl bg-panel p-4 ring-1 ring-line">

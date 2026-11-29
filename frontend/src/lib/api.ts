@@ -255,6 +255,7 @@ export interface BlockCard {
 
 export interface JoinRole {
   helper_id: string
+  kind?: 'helper' | 'resident'
   name: string
   unit: string
   skills: string[]
@@ -265,6 +266,71 @@ export interface JoinRole {
 export interface JoinInfo {
   roles: JoinRole[]
   telegram: { enabled: boolean; username: string | null; error: string | null; joined: number }
+}
+
+export interface RoomPerson {
+  id: string
+  kind: 'helper' | 'resident'
+  name: string
+  unit: string
+  status: string
+  with: string | null
+  joined: boolean
+}
+export interface RoomState {
+  joined: number
+  safe: number
+  vulnerable: number
+  started_at: string | null
+  people: RoomPerson[]
+}
+
+export interface AttackSummary {
+  running: boolean
+  started: boolean
+  fake_reports: number
+  quarantined: number
+  impersonation_blocked: number
+  rumour_copies: number
+  helpers_diverted: number
+  rescues_reached: number
+  rescues_total: number
+  feed: { id: number; from: string | null; text: string; verdict: string; reasons: string[] }[]
+}
+
+export interface CopilotAnswer {
+  answer: string
+  people: { name: string; unit: string; note: string; tone: 'danger' | 'warn' | 'safe' }[]
+  suggestion: { text: string; why: string; action: 'none' | 'send_scdf_to_resident' | 'send_responders_to_block'; resident_id?: string; block_id?: number }
+  source: string
+}
+
+export interface TownBlock {
+  id: number
+  name: string
+  live: boolean
+  vulnerable: number
+  safe: number
+  not_reached: number
+  minutes: number
+  note: string | null
+  x: number
+  y: number
+}
+export interface TownState {
+  blocks: TownBlock[]
+  vulnerable: number
+  safe: number
+  send_first: TownBlock[]
+  note: string
+}
+
+export interface Versus {
+  with_minutes: number
+  with_bad_night: number
+  without_minutes: number
+  runs: number
+  note: string
 }
 
 export interface LiveMessage {
@@ -321,6 +387,15 @@ export const api = {
     request<{ ok: boolean; message?: string }>('POST', '/control/mode', { mode, block_id: blockId }),
   testJob: () => request<{ ok: boolean; message: string }>('POST', '/control/test-job', {}),
   aiStatus: () => request<{ offline: boolean; saved_answers: number; used_this_run: number; key_set: boolean }>('GET', '/ai/status'),
+  residentTasks: (residentId: string) => request<Task[]>('GET', `/tasks?resident_id=${residentId}`),
+  residentOkay: (residentId: string) => request<{ ok: boolean }>('POST', `/residents/${residentId}/okay`),
+  room: () => request<RoomState>('GET', '/room'),
+  launchAttack: () => request<{ ok: boolean; message: string }>('POST', '/control/attack'),
+  attackSummary: () => request<AttackSummary>('GET', '/attack/summary'),
+  askCopilot: (question: string) => request<CopilotAnswer>('POST', '/copilot', { question }),
+  copilotAct: (s: CopilotAnswer['suggestion']) => request<{ ok: boolean; message: string }>('POST', '/copilot/act', s),
+  town: () => request<TownState>('GET', '/town'),
+  versus: () => request<Versus>('GET', '/sim/versus'),
   joinRoles: () => request<JoinInfo>('GET', '/join/roles'),
   join: (helperId: string) => request<JoinRole>('POST', '/join', { helper_id: helperId, consent: true }),
   leave: (helperId: string) => request<{ ok: boolean }>('POST', '/join/leave', { helper_id: helperId }),

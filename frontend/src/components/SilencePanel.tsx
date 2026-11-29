@@ -6,7 +6,7 @@ import { api, type SilenceCase } from '../lib/api'
 
 export default function SilencePanel({ cases }: { cases: SilenceCase[] }) {
   return (
-    <section className="rounded-2xl border-2 border-warn bg-panel p-5 shadow-sm">
+    <section className="card border-2 border-warn p-5">
       <h2 className="text-lg font-semibold">Silence Alert</h2>
       <p className="mb-3 text-sm text-muted">Seniors who opted in. Small signals only: no cameras, no tracking. A person approves every step.</p>
       <ul className="flex flex-col gap-3">

@@ -26,7 +26,7 @@ export default function Block125Card({ block, crisis }: { block: Block; crisis: 
   }
 
   return (
-    <section className={`rounded-2xl bg-panel p-5 shadow-sm ${inTrouble ? 'ring-2 ring-danger' : ''}`}>
+    <section className={`card p-5 ${inTrouble ? 'ring-2 ring-danger' : ''}`}>
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Block 125</h2>

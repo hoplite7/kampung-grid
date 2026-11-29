@@ -527,6 +527,29 @@ async def send_responders(block_id: int, team: str) -> int:
     return len(ids)
 
 
+async def send_responders_to(block_id: int, resident_id: str, team: str) -> dict | None:
+    """An official approves sending responders to one person (e.g. from the Copilot)."""
+    incident = current_incident(block_id)
+    if incident is None:
+        return None
+    with get_session() as s:
+        task = s.exec(
+            select(Task).where(Task.incident_id == incident.id, Task.resident_id == resident_id).order_by(Task.id.desc())
+        ).first()
+        if task is None or task.status == "reached":
+            return None
+        task.status, task.responder, task.updated_at = "responder_en_route", team, now()
+        s.add(task)
+        s.commit()
+        s.refresh(task)
+        out = task_out(task)
+    await hub.broadcast({"type": "task_status", "task": out})
+    await _set_unit_status(block_id, out["resident_unit"], "task_sent")
+    spawn(_responder_arrives(out["id"]))
+    log_event(block_id, "responders_sent", {"team": team, "tasks": [out["id"]], "approved_from": "copilot"})
+    return out
+
+
 async def _responder_arrives(task_id: int) -> None:
     await asyncio.sleep(random.uniform(12, 30))
     with get_session() as s:

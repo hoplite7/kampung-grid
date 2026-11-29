@@ -134,3 +134,44 @@ def test_saved_answers_stand_in_when_claude_is_unreachable(tmp_path, monkeypatch
     monkeypatch.setattr(ai, "_client", ai._Client(Offline))
     assert ai._text_call("system", "question") == "Saved brief"  # same question: saved answer
     assert ai._text_call("system", "a different question") is None  # never seen: normal backup rules
+
+
+def test_attack_flood_is_quarantined_and_diverts_nobody():
+    with TestClient(app) as c:
+        c.post("/control/reset")
+        c.post("/control/attack")
+        for _ in range(60):
+            time.sleep(0.5)
+            s = c.get("/attack/summary").json()
+            if s["started"] and not s["running"] and s["rumour_copies"]:
+                break
+        assert s["fake_reports"] >= 30 and s["quarantined"] == s["fake_reports"] - 0  # every fake held for a human
+        assert s["impersonation_blocked"] == 1 and s["rumour_copies"] == 40 and s["helpers_diverted"] == 0
+        assert not [f for f in s["feed"] if f["verdict"] == "TRUSTED"]
+        assert any(r["count"] == 40 for r in c.get("/rumours?block_id=123").json())
+        c.post("/control/reset")
+
+
+def test_resident_role_sees_help_coming_and_copilot_avoids_tan():
+    with TestClient(app) as c:
+        _start(c)
+        assert c.post("/join", json={"helper_id": "rajan", "consent": True}).status_code == 200
+        c.post("/control/assign-helper")
+        time.sleep(0.8)
+        tasks = c.get("/tasks?resident_id=rajan").json()
+        assert tasks and tasks[0]["resident_id"] == "rajan"
+        room = c.get("/room").json()
+        assert room["joined"] == 1 and any(p["id"] == "rajan" and p["joined"] for p in room["people"])
+        answer = c.post("/copilot", json={"question": "Who should SCDF go to first?"}).json()
+        if answer["source"] != "claude":
+            assert answer["suggestion"].get("resident_id") != "tan"
+        c.post("/control/reset")
+
+
+def test_town_and_versus():
+    with TestClient(app) as c:
+        c.post("/control/reset")
+        t = c.get("/town").json()
+        assert len(t["blocks"]) == 48 and {b["id"] for b in t["blocks"] if b["live"]} == {123, 125}
+        v = c.get("/sim/versus").json()
+        assert v["with_minutes"] < v["without_minutes"]

@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlmodel import select
 
-from . import ai, briefing, crisis, messaging, people, rumours, silence, sim, telegram_bot, trust, vault, voice
+from . import ai, attack, briefing, crisis, messaging, people, rumours, silence, sim, telegram_bot, trust, vault, voice
 from .db import create_tables, get_session
 from .live import hub
 from .models import Block, Event, Helper, Report, Resident, Rumour, Task, Unit, UnlockLog
@@ -665,11 +665,210 @@ def incident_current(block_id: int = 123):
 
 
 @app.get("/tasks")
-def list_tasks(helper_id: str):
-    """A helper's tasks, newest first (the phone loads these on start)."""
+def list_tasks(helper_id: Optional[str] = None, resident_id: Optional[str] = None):
+    """A helper's tasks (or the tasks about one resident), newest first."""
+    if not helper_id and not resident_id:
+        raise HTTPException(400, "Give helper_id or resident_id")
     with get_session() as s:
-        tasks = s.exec(select(Task).where(Task.helper_id == helper_id).order_by(Task.id.desc())).all()
+        q = select(Task).where(Task.helper_id == helper_id) if helper_id else select(Task).where(Task.resident_id == resident_id)
+        tasks = s.exec(q.order_by(Task.id.desc())).all()
     return [crisis.task_out(t) for t in tasks]
+
+
+@app.post("/residents/{resident_id}/okay")
+async def resident_okay(resident_id: str):
+    """A resident taps "I'm okay, I'll wait" while help is coming."""
+    with get_session() as s:
+        r = s.get(Resident, resident_id)
+        if r is None:
+            raise HTTPException(404, "Resident not found")
+        block_id, name, unit = r.block_id, r.name, r.unit
+    log_event(block_id, "resident_okay", {"resident_id": resident_id})
+    await hub.broadcast({"type": "resident_okay", "resident_id": resident_id, "name": name, "unit": unit})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# The live room: everyone who scanned the QR code is part of Block 123
+# ---------------------------------------------------------------------------
+
+
+@app.get("/room")
+def room(block_id: int = 123):
+    incident = crisis.current_incident(block_id)
+    with get_session() as s:
+        residents = s.exec(select(Resident).where(Resident.block_id == block_id)).all()
+        helpers = {h.resident_id for h in s.exec(select(Helper)).all()}
+        tasks = s.exec(select(Task).where(Task.incident_id == incident.id)).all() if incident else []
+    by_id = {r.id: r for r in residents}
+    latest_for_resident, latest_for_helper = {}, {}
+    for t in sorted(tasks, key=lambda t: t.id):
+        latest_for_resident[t.resident_id] = t
+        if t.helper_id:
+            latest_for_helper[t.helper_id] = t
+    people_out = []
+    for r in residents:
+        if r.has_profile:
+            t = latest_for_resident.get(r.id)
+            helper = by_id.get(t.helper_id).name if t and t.helper_id in by_id else (t.responder if t else None)
+            people_out.append({"id": r.id, "kind": "resident", "name": r.name, "unit": r.unit, "status": t.status if t else "waiting", "with": helper, "joined": r.id in people.CLAIMS})
+        elif r.id in helpers and not r.is_essential_worker:
+            t = latest_for_helper.get(r.id)
+            people_out.append({"id": r.id, "kind": "helper", "name": r.name, "unit": r.unit, "status": t.status if t else "ready", "with": by_id[t.resident_id].name if t else None, "joined": r.id in people.CLAIMS})
+    vulnerable = [p for p in people_out if p["kind"] == "resident"]
+    return {
+        "joined": len(people.CLAIMS),
+        "safe": sum(1 for p in vulnerable if p["status"] == "reached"),
+        "vulnerable": len(vulnerable),
+        "started_at": utc(incident.started_at) if incident and getattr(incident, "started_at", None) else None,
+        "people": sorted(people_out, key=lambda p: (p["kind"] != "resident", not p["joined"], p["unit"])),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Attack mode
+# ---------------------------------------------------------------------------
+
+
+@app.post("/control/attack")
+async def control_attack():
+    """Extra: flood the block with fake reports, a fake official message and a rumour."""
+    job = asyncio.create_task(attack.launch(123))
+    _background_jobs.add(job)
+    job.add_done_callback(_background_jobs.discard)
+    return {"ok": True, "message": "Attack launched"}
+
+
+@app.get("/attack/summary")
+def attack_summary():
+    return attack.summary(123)
+
+
+# ---------------------------------------------------------------------------
+# Commander Copilot
+# ---------------------------------------------------------------------------
+
+
+class CopilotIn(BaseModel):
+    question: str
+
+
+def _copilot_facts(block_id: int = 123) -> dict:
+    from datetime import datetime, timezone
+
+    incident = crisis.current_incident(block_id)
+    ranked = crisis.rank(block_id) if incident else []
+    with get_session() as s:
+        tasks = s.exec(select(Task).where(Task.incident_id == incident.id)).all() if incident else []
+        names = {r.id: r.name for r in s.exec(select(Resident)).all()}
+    latest = {}
+    tries = {}
+    for t in sorted(tasks, key=lambda t: t.id):
+        latest[t.resident_id] = t
+        tries[t.resident_id] = tries.get(t.resident_id, 0) + 1
+    now_ = datetime.now(timezone.utc)
+    people_out = []
+    for r in ranked:
+        t = latest.get(r["resident_id"])
+        minutes = int((now_ - utc(t.created_at)).total_seconds() // 60) if t else None
+        status = t.status if t else "no task"
+        text = None
+        if t:
+            who = names.get(t.helper_id) or t.responder or "nobody"
+            text = {"sent": f"{who} asked {minutes} min ago, no answer yet", "on_the_way": f"{who} on the way", "reached": f"reached by {who}", "escalated": "no neighbour could go: needs SCDF", "responder_en_route": f"{t.responder} on the way"}.get(status, status)
+            if tries[r["resident_id"]] > 1:
+                text += f" ({tries[r['resident_id']]} helpers asked)"
+        people_out.append({"resident_id": r["resident_id"], "name": r["name"], "unit": r["unit"], "needs": ", ".join(r["reasons"][:4]), "status": status, "status_text": text})
+    inc125 = crisis.current_incident(125)
+    with get_session() as s:
+        t125 = s.exec(select(Task).where(Task.incident_id == inc125.id)).all() if inc125 else []
+    return {
+        "block": "Block 123",
+        "incident": incident.cause if incident and hasattr(incident, "cause") else ("blackout" if incident else "none"),
+        "network_mode": incident.mode if incident else "full",
+        "people": people_out,
+        "block_125": {"in_trouble": bool(inc125), "not_reached": sum(1 for t in t125 if t.status in {"escalated", "sent"})},
+    }
+
+
+@app.post("/copilot")
+async def ask_copilot(body: CopilotIn):
+    facts = _copilot_facts(123)
+    return await asyncio.to_thread(ai.copilot, body.question.strip()[:500], facts)
+
+
+class CopilotActIn(BaseModel):
+    action: str
+    resident_id: Optional[str] = None
+    block_id: Optional[int] = None
+
+
+@app.post("/copilot/act")
+async def copilot_act(body: CopilotActIn):
+    """The official approved a Copilot suggestion."""
+    if body.action == "send_scdf_to_resident" and body.resident_id:
+        out = await crisis.send_responders_to(123, body.resident_id, "SCDF team")
+        return {"ok": bool(out), "message": "SCDF is on the way" if out else "Nothing to send: already reached or no task"}
+    if body.action == "send_responders_to_block" and body.block_id:
+        sent = await crisis.send_responders(body.block_id, "SCDF team")
+        await hub.broadcast({"type": "responders_moved", "team": "SCDF team", "block_id": body.block_id, "residents": sent})
+        return {"ok": True, "message": f"Responders sent to {sent} residents in Block {body.block_id}"}
+    return {"ok": False, "message": "Nothing to do"}
+
+
+# ---------------------------------------------------------------------------
+# Whole-town view and "without vs with"
+# ---------------------------------------------------------------------------
+
+
+@app.get("/town")
+def town():
+    """Blocks 123 and 125 are live; the rest of the town is sample data to show the scale."""
+    import random as _r
+
+    blocks = []
+    for bid in (123, 125):
+        inc = crisis.current_incident(bid)
+        with get_session() as s:
+            vuln = len(s.exec(select(Resident).where(Resident.block_id == bid, Resident.has_profile == True)).all())  # noqa: E712
+            tasks = s.exec(select(Task).where(Task.incident_id == inc.id)).all() if inc else []
+        latest = {}
+        for t in sorted(tasks, key=lambda t: t.id):
+            latest[t.resident_id] = t
+        reached = sum(1 for t in latest.values() if t.status == "reached")
+        o = sim.overview(bid, STATE["sim_version"])
+        blocks.append({"id": bid, "name": f"Block {bid}", "live": True, "vulnerable": vuln, "safe": reached if inc else vuln, "minutes": o["night"]["median"] if bid == 125 else o["evening"]["median"], "note": o["gap"], "x": 52 if bid == 123 else 60, "y": 46 if bid == 123 else 34})
+    rnd = _r.Random(2026)
+    numbers = rnd.sample(range(101, 480), 46)
+    for n in numbers:
+        v = rnd.randint(3, 9)
+        safe = v - rnd.choice([0, 0, 0, 1, 1, 2])
+        blocks.append({"id": n, "name": f"Block {n}", "live": False, "vulnerable": v, "safe": safe, "minutes": rnd.randint(5, 14), "note": None, "x": round(rnd.uniform(6, 92), 1), "y": round(rnd.uniform(16, 88), 1)})
+    for b in blocks:
+        b["not_reached"] = b["vulnerable"] - b["safe"]
+        b["priority"] = b["not_reached"] * b["minutes"]
+    top = sorted([b for b in blocks if b["not_reached"] > 0], key=lambda b: -b["priority"])[:3]
+    return {
+        "blocks": blocks,
+        "vulnerable": sum(b["vulnerable"] for b in blocks),
+        "safe": sum(b["safe"] for b in blocks),
+        "send_first": top,
+        "note": "Blocks 123 and 125 are live. The other blocks are sample data to show how it scales.",
+    }
+
+
+@app.get("/sim/versus")
+def versus(block_id: int = 123):
+    """Same blackout, without and with Kampung Grid (modelled estimates)."""
+    o = sim.overview(block_id, STATE["sim_version"])
+    a = sim.load_assumptions()
+    return {
+        "with_minutes": o["evening"]["median"],
+        "with_bad_night": o["evening"]["p90"],
+        "without_minutes": a.get("official_responders_minutes", 25),
+        "runs": o["evening"]["runs"],
+        "note": "Modelled estimates from the simulation (sample data). A pilot would replace them with measured times.",
+    }
 
 
 @app.get("/tasks/{task_id}/profile")
@@ -735,6 +934,7 @@ async def control_reset():
     STATE["after_action"] = None
     STATE["sim_version"] += 1  # the block may have changed (seed file edited), so recompute
     people.clear()  # judges who joined are let go; Telegram chat IDs are deleted on "reset"
+    attack.reset()
     await hub.broadcast({"type": "reset"})
     await hub.broadcast({"type": "scene", "name": "idle"})
     await hub.broadcast({"type": "control_progress", "done": []})
